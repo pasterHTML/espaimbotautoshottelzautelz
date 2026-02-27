@@ -1,0 +1,427 @@
+-- === УНИВЕРСАЛЬНЫЙ СКРИПТ С АИМБОТОМ, ESP И АВТО-ШОТОМ ===
+-- Управление:
+-- G - вкл/выкл Box ESP (красная обводка всего игрока, видно через стены)
+-- T - вкл/выкл аимбот (МГНОВЕННО наводится на голову/торс)
+-- Y - вкл/выкл авто-шот (автоматически стреляет при наведении на цель)
+-- B - телепорт за спину врага (один раз)
+-- U - авто-телепорт за спину (постоянно)
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Camera = workspace.CurrentCamera
+
+local LocalPlayer = Players.LocalPlayer
+local mouse = LocalPlayer:GetMouse()
+
+-- === НАСТРОЙКИ ===
+local settings = {
+    EspEnabled = false,
+    AimbotEnabled = false,
+    AutoShootEnabled = false,
+    AutoTeleportEnabled = false,
+    AimbotKey = Enum.KeyCode.T,
+    EspKey = Enum.KeyCode.G,
+    AutoShootKey = Enum.KeyCode.Y,
+    TeleportKey = Enum.KeyCode.B,
+    AutoTeleportKey = Enum.KeyCode.U,
+    MaxDistance = 1000,
+    CheckWalls = true,
+}
+
+-- === ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ===
+local function getPlayerRootPart(player)
+    if not player or not player.Character then return nil end
+    return player.Character:FindFirstChild("HumanoidRootPart") or 
+           player.Character:FindFirstChild("Torso") or
+           player.Character:FindFirstChild("UpperTorso")
+end
+
+local function getPlayerHead(player)
+    if not player or not player.Character then return nil end
+    return player.Character:FindFirstChild("Head") or
+           player.Character:FindFirstChild("HeadHB") or
+           getPlayerRootPart(player)  -- запасной вариант
+end
+
+local function isPlayerAlive(player)
+    if not player or not player.Character then return false end
+    
+    local humanoid = player.Character:FindFirstChild("Humanoid")
+    if not humanoid then return false end
+    
+    return humanoid.Health > 0 and humanoid.Health <= humanoid.MaxHealth
+end
+
+local function getValidPlayers()
+    local valid = {}
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and isPlayerAlive(player) then
+            table.insert(valid, player)
+        end
+    end
+    return valid
+end
+
+-- === СПИСОК ИГРОКОВ ДЛЯ ОТЛАДКИ ===
+local function debugPlayers()
+    print("\n📊 СПИСОК ИГРОКОВ:")
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local status = isPlayerAlive(player) and "🟢 ЖИВ" or "💀 МЁРТВ"
+            local head = getPlayerHead(player) and "✅ Есть голова" or "❌ Нет головы"
+            local root = getPlayerRootPart(player) and "✅ Есть Root" or "❌ Нет Root"
+            print(string.format("%s - %s | %s | %s", player.Name, status, head, root))
+        end
+    end
+    print("-----------------------------------")
+end
+
+-- === BOX ESP (ОБВОДКА ВСЕГО ИГРОКА) ===
+local espBoxes = {}
+
+local function createBoxESP(player)
+    if player == LocalPlayer then return end
+    
+    local function onCharacterAdded(character)
+        -- Ждем появления RootPart
+        local rootPart = character:WaitForChild("HumanoidRootPart", 5) or 
+                        character:WaitForChild("Torso", 5) or
+                        character:WaitForChild("UpperTorso", 5)
+        if not rootPart then 
+            print("⚠️ Не удалось создать ESP для " .. player.Name .. " - нет RootPart")
+            return 
+        end
+        
+        -- Создаем BillboardGui для обводки
+        local billboard = Instance.new("BillboardGui")
+        billboard.Name = "ESP_" .. player.Name
+        billboard.Parent = character
+        billboard.Adornee = character
+        billboard.Size = UDim2.new(2.5, 0, 4, 0)
+        billboard.StudsOffset = Vector3.new(0, 2, 0)
+        billboard.AlwaysOnTop = true
+        billboard.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        
+        -- Верхняя граница
+        local topFrame = Instance.new("Frame")
+        topFrame.Parent = billboard
+        topFrame.Size = UDim2.new(1, 0, 0, 3)
+        topFrame.Position = UDim2.new(0, 0, 0, 0)
+        topFrame.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+        topFrame.BorderSizePixel = 0
+        
+        -- Нижняя граница
+        local bottomFrame = Instance.new("Frame")
+        bottomFrame.Parent = billboard
+        bottomFrame.Size = UDim2.new(1, 0, 0, 3)
+        bottomFrame.Position = UDim2.new(0, 0, 1, -3)
+        bottomFrame.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+        bottomFrame.BorderSizePixel = 0
+        
+        -- Левая граница
+        local leftFrame = Instance.new("Frame")
+        leftFrame.Parent = billboard
+        leftFrame.Size = UDim2.new(0, 3, 1, -6)
+        leftFrame.Position = UDim2.new(0, 0, 0, 3)
+        leftFrame.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+        leftFrame.BorderSizePixel = 0
+        
+        -- Правая граница
+        local rightFrame = Instance.new("Frame")
+        rightFrame.Parent = billboard
+        rightFrame.Size = UDim2.new(0, 3, 1, -6)
+        rightFrame.Position = UDim2.new(1, -3, 0, 3)
+        rightFrame.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+        rightFrame.BorderSizePixel = 0
+        
+        -- Сохраняем
+        espBoxes[player] = {
+            billboard = billboard,
+            frames = {topFrame, bottomFrame, leftFrame, rightFrame}
+        }
+        
+        print("✅ ESP создан для " .. player.Name)
+    end
+    
+    if player.Character then
+        onCharacterAdded(player.Character)
+    end
+    
+    player.CharacterAdded:Connect(onCharacterAdded)
+end
+
+local function toggleESP()
+    settings.EspEnabled = not settings.EspEnabled
+    
+    if settings.EspEnabled then
+        print("✅ Box ESP включен (G)")
+        debugPlayers()  -- Показываем список игроков
+        -- Создаем ESP для всех живых игроков
+        for _, player in pairs(getValidPlayers()) do
+            if not espBoxes[player] then
+                createBoxESP(player)
+            end
+        end
+    else
+        print("❌ Box ESP выключен (G)")
+        -- Удаляем все обводки
+        for _, esp in pairs(espBoxes) do
+            if esp.billboard then
+                esp.billboard:Destroy()
+            end
+        end
+        espBoxes = {}
+    end
+end
+
+-- === АИМБОТ ===
+local function isTargetVisible(targetPart)
+    if not settings.CheckWalls then return true end
+    if not targetPart then return false end
+    
+    local origin = Camera.CFrame.Position
+    local direction = (targetPart.Position - origin).Unit
+    local ray = Ray.new(origin, direction * settings.MaxDistance)
+    local hit, position = workspace:FindPartOnRayWithIgnoreList(ray, {LocalPlayer.Character})
+    
+    if hit then
+        local hitParent = hit.Parent
+        while hitParent do
+            if hitParent:IsA("Model") then
+                local player = Players:GetPlayerFromCharacter(hitParent)
+                if player and player ~= LocalPlayer and isPlayerAlive(player) then
+                    return true
+                end
+            end
+            hitParent = hitParent.Parent
+        end
+        return false
+    end
+    return true
+end
+
+local function getTarget()
+    local target = nil
+    local targetDist = settings.MaxDistance
+    local myRoot = LocalPlayer.Character and 
+                  (LocalPlayer.Character:FindFirstChild("HumanoidRootPart") or
+                   LocalPlayer.Character:FindFirstChild("Torso") or
+                   LocalPlayer.Character:FindFirstChild("UpperTorso"))
+    
+    if not myRoot then return nil end
+    
+    for _, player in pairs(getValidPlayers()) do
+        local targetPart = getPlayerHead(player) or getPlayerRootPart(player)
+        if targetPart and isTargetVisible(targetPart) then
+            local dist = (myRoot.Position - targetPart.Position).Magnitude
+            if dist < targetDist then
+                targetDist = dist
+                target = player
+            end
+        end
+    end
+    
+    return target
+end
+
+local function doAimbot()
+    if not settings.AimbotEnabled then return end
+    
+    local target = getTarget()
+    if target then
+        local targetPart = getPlayerHead(target) or getPlayerRootPart(target)
+        if targetPart then
+            Camera.CFrame = CFrame.new(Camera.CFrame.Position, targetPart.Position)
+        end
+    end
+end
+
+local function toggleAimbot()
+    settings.AimbotEnabled = not settings.AimbotEnabled
+    if settings.AimbotEnabled then
+        print("✅ Аимбот включен (T)")
+        debugPlayers()
+    else
+        print("❌ Аимбот выключен (T)")
+    end
+end
+
+-- === АВТО-ШОТ ===
+local function isMouseOnTarget()
+    local target = getTarget()
+    if not target then return false end
+    
+    local targetPart = getPlayerHead(target) or getPlayerRootPart(target)
+    if not targetPart then return false end
+    
+    local screenPos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
+    if not onScreen then return false end
+    
+    local mousePos = Vector2.new(mouse.X, mouse.Y)
+    local targetScreenPos = Vector2.new(screenPos.X, screenPos.Y)
+    local distance = (mousePos - targetScreenPos).Magnitude
+    
+    return distance < 30
+end
+
+local function doAutoShoot()
+    if not settings.AutoShootEnabled then return end
+    
+    if isMouseOnTarget() then
+        mouse1click()
+        wait(0.1)
+    end
+end
+
+local function toggleAutoShoot()
+    settings.AutoShootEnabled = not settings.AutoShootEnabled
+    if settings.AutoShootEnabled then
+        print("✅ Авто-шот включен (Y)")
+    else
+        print("❌ Авто-шот выключен (Y)")
+    end
+end
+
+-- === ТЕЛЕПОРТЫ ===
+local function getNearestEnemy()
+    local nearest = nil
+    local nearestDist = math.huge
+    local myRoot = LocalPlayer.Character and 
+                  (LocalPlayer.Character:FindFirstChild("HumanoidRootPart") or
+                   LocalPlayer.Character:FindFirstChild("Torso") or
+                   LocalPlayer.Character:FindFirstChild("UpperTorso"))
+    
+    if not myRoot then return nil end
+    
+    for _, player in pairs(getValidPlayers()) do
+        local targetRoot = getPlayerRootPart(player)
+        if targetRoot then
+            local dist = (myRoot.Position - targetRoot.Position).Magnitude
+            if dist < nearestDist then
+                nearestDist = dist
+                nearest = player
+            end
+        end
+    end
+    
+    return nearest
+end
+
+local function teleportBehind(player)
+    if not player or not player.Character then return end
+    
+    local myChar = LocalPlayer.Character
+    if not myChar then return end
+    
+    local myRoot = getPlayerRootPart(LocalPlayer)
+    local targetRoot = getPlayerRootPart(player)
+    
+    if not myRoot or not targetRoot then return end
+    
+    local lookVector = targetRoot.CFrame.LookVector
+    local behindPos = targetRoot.Position - lookVector * 3
+    behindPos = behindPos + Vector3.new(0, 2, 0)
+    
+    myRoot.CFrame = CFrame.new(behindPos, targetRoot.Position)
+    print("🌀 Телепорт за спину " .. player.Name)
+end
+
+local function doAutoTeleport()
+    if not settings.AutoTeleportEnabled then return end
+    
+    local target = getNearestEnemy()
+    if target then
+        teleportBehind(target)
+    end
+end
+
+local function toggleAutoTeleport()
+    settings.AutoTeleportEnabled = not settings.AutoTeleportEnabled
+    if settings.AutoTeleportEnabled then
+        print("🌀 Авто-телепорт включен (U)")
+    else
+        print("⏸️ Авто-телепорт выключен (U)")
+    end
+end
+
+-- === ОБРАБОТКА КЛАВИШ ===
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    
+    if input.KeyCode == settings.EspKey then
+        toggleESP()
+    elseif input.KeyCode == settings.AimbotKey then
+        toggleAimbot()
+    elseif input.KeyCode == settings.AutoShootKey then
+        toggleAutoShoot()
+    elseif input.KeyCode == settings.TeleportKey then
+        local target = getNearestEnemy()
+        if target then
+            teleportBehind(target)
+        else
+            print("❌ Нет живых целей для телепорта")
+        end
+    elseif input.KeyCode == settings.AutoTeleportKey then
+        toggleAutoTeleport()
+    end
+end)
+
+-- === ОСНОВНЫЕ ЦИКЛЫ ===
+RunService.RenderStepped:Connect(function()
+    if settings.AimbotEnabled then
+        doAimbot()
+    end
+    
+    if settings.AutoShootEnabled then
+        doAutoShoot()
+    end
+    
+    if settings.AutoTeleportEnabled then
+        doAutoTeleport()
+    end
+end)
+
+-- === ОБРАБОТКА НОВЫХ ИГРОКОВ ===
+local function setupNewPlayer(player)
+    if player == LocalPlayer then return end
+    
+    player.CharacterAdded:Connect(function(character)
+        -- Ждем появления Humanoid
+        local humanoid = character:WaitForChild("Humanoid", 5)
+        if humanoid then
+            print("🆕 Новый игрок: " .. player.Name)
+            if settings.EspEnabled then
+                createBoxESP(player)
+            end
+        end
+    end)
+    
+    if player.Character then
+        local humanoid = player.Character:FindFirstChild("Humanoid")
+        if humanoid and settings.EspEnabled then
+            createBoxESP(player)
+        end
+    end
+end
+
+-- Подключаем всех существующих игроков
+for _, player in pairs(Players:GetPlayers()) do
+    setupNewPlayer(player)
+end
+
+Players.PlayerAdded:Connect(setupNewPlayer)
+
+Players.PlayerRemoving:Connect(function(player)
+    if espBoxes[player] then
+        if espBoxes[player].billboard then
+            espBoxes[player].billboard:Destroy()
+        end
+        espBoxes[player] = nil
+    end
+end)
+
+-- === ИНИЦИАЛИЗАЦИЯ ===
+print("🚀 Скрипт загружен!")
+print("G - Box ESP | T - Аимбот | Y - Авто-шот | B - Телепорт | U - Авто-телепорт")
+print("💡 Нажми G или T чтобы увидеть список игроков")
